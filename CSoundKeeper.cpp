@@ -890,6 +890,11 @@ void CSoundKeeper::SetStreamTypeDefaults(KeepStreamType stream_type)
 		case KeepStreamType::Fluctuate:
 			m_cfg_frequency = 50.0;
 			break;
+		case KeepStreamType::Atmos:
+			// Inaudible 20Hz sine at -80 dBFS on a height channel (or front left).
+			m_cfg_frequency = 20.0;
+			m_cfg_amplitude = 0.0001;
+			break;
 		case KeepStreamType::Sine:
 			m_cfg_frequency = 1.0;
 			[[fallthrough]];
@@ -993,6 +998,30 @@ void CSoundKeeper::ParseModeString(const char* args)
 	else if (strstr(buf, "zero") || strstr(buf, "null"))
 	{
 		this->SetStreamType(KeepStreamType::Zero);
+	}
+	else if (const char* p = strstr(buf, "atmos"))
+	{
+		this->ParseStreamArgs(KeepStreamType::Atmos, p+5);
+
+		// A silent object may be ignored by the encoder, so keep the signal non-zero.
+		if (this->GetFrequency() < 1.0) { this->SetFrequency(1.0); }
+		if (this->GetAmplitude() < 0.000001) { this->SetAmplitude(0.000001); }
+
+		// It plays all the time through height speakers, so don't let it become an audible rumble.
+		if (this->GetAmplitude() > 0.01)
+		{
+			DebugLogWarning("Atmos amplitude is limited to 1%%.");
+			this->SetAmplitude(0.01);
+		}
+
+		// The object is rendered continuously, periodicity and fading don't apply.
+		if (this->GetPeriodicPlaying() || this->GetPeriodicWaiting() || this->GetFading())
+		{
+			DebugLogWarning("L, W, and T parameters are ignored for Atmos.");
+			this->SetPeriodicPlaying(0.0);
+			this->SetPeriodicWaiting(0.0);
+			this->SetFading(0.0);
+		}
 	}
 	else if (const char* p = strstr(buf, "fluctuate"))
 	{
@@ -1108,6 +1137,7 @@ HRESULT CSoundKeeper::Main()
 		case KeepStreamType::WhiteNoise:DebugLog("Stream Type: White Noise (Amplitude: %.3f%%; Fading: %.3fs).", this->GetAmplitude() * 100.0, this->GetFading()); break;
 		case KeepStreamType::BrownNoise:DebugLog("Stream Type: Brown Noise (Amplitude: %.3f%%; Fading: %.3fs).", this->GetAmplitude() * 100.0, this->GetFading()); break;
 		case KeepStreamType::PinkNoise: DebugLog("Stream Type: Pink Noise (Amplitude: %.3f%%; Fading: %.3fs).", this->GetAmplitude() * 100.0, this->GetFading()); break;
+		case KeepStreamType::Atmos:     DebugLog("Stream Type: Atmos (Frequency: %.3fHz; Amplitude: %.4f%%).", this->GetFrequency(), this->GetAmplitude() * 100.0); break;
 		default:                        DebugLogError("Unknown Stream Type."); break;
 	}
 
