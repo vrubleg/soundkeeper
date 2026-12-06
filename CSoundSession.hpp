@@ -35,7 +35,7 @@ protected:
 	HANDLE                  m_render_thread = NULL;
 	ManualResetEvent        m_is_started = false;
 
-	enum class RenderingMode { Stop, Rendering, Retry, WaitExclusive, TryOpenDevice, Invalid };
+	enum class RenderingMode { Stop, Rendering, Retry, WaitExclusive, TryOpenDevice, WaitSpatial, Invalid };
 	RenderingMode           m_curr_mode = RenderingMode::Stop;
 	RenderingMode           m_next_mode = RenderingMode::Stop;
 	AutoResetEvent          m_interrupt = false;
@@ -184,8 +184,14 @@ protected:
 	RenderingMode TryOpenDevice();
 	RenderingMode Rendering();
 	HRESULT Render();
-	RenderingMode RenderingSpatial(bool& is_unavailable);
+	RenderingMode RenderingSpatial();
 	HRESULT RenderSpatial(ISpatialAudioObjectRenderStream* stream, ISpatialAudioObject*& object);
+
+	DWORD                   m_spatial_attempts = 0;        // Failed spatial stream activations in a row (not capped).
+	bool                    m_is_waiting_spatial = false;  // Waiting for spatial audio to be enabled (logged once).
+	AudioObjectType         m_spatial_channel = AudioObjectType_TopFrontLeft; // Static channel that carries the signal.
+	DWORD                   m_object_failures = 0;         // Failed object activations in a row.
+
 	RenderingMode WaitExclusive();
 
 public:

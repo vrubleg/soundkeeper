@@ -891,7 +891,7 @@ void CSoundKeeper::SetStreamTypeDefaults(KeepStreamType stream_type)
 			m_cfg_frequency = 50.0;
 			break;
 		case KeepStreamType::Atmos:
-			// Inaudible 20Hz sine at -80 dBFS on a single overhead dynamic object.
+			// Inaudible 20Hz sine at -80 dBFS on a height channel (or front left).
 			m_cfg_frequency = 20.0;
 			m_cfg_amplitude = 0.0001;
 			break;
@@ -1002,6 +1002,26 @@ void CSoundKeeper::ParseModeString(const char* args)
 	else if (const char* p = strstr(buf, "atmos"))
 	{
 		this->ParseStreamArgs(KeepStreamType::Atmos, p+5);
+
+		// A silent object may be ignored by the encoder, so keep the signal non-zero.
+		if (this->GetFrequency() < 1.0) { this->SetFrequency(1.0); }
+		if (this->GetAmplitude() < 0.000001) { this->SetAmplitude(0.000001); }
+
+		// It plays all the time through height speakers, so don't let it become an audible rumble.
+		if (this->GetAmplitude() > 0.01)
+		{
+			DebugLogWarning("Atmos amplitude is limited to 1%%.");
+			this->SetAmplitude(0.01);
+		}
+
+		// The object is rendered continuously, periodicity and fading don't apply.
+		if (this->GetPeriodicPlaying() || this->GetPeriodicWaiting() || this->GetFading())
+		{
+			DebugLogWarning("L, W, and T parameters are ignored for Atmos.");
+			this->SetPeriodicPlaying(0.0);
+			this->SetPeriodicWaiting(0.0);
+			this->SetFading(0.0);
+		}
 	}
 	else if (const char* p = strstr(buf, "fluctuate"))
 	{

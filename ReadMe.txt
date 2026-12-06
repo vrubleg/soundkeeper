@@ -28,13 +28,16 @@ Supported stream type settings:
 - "Fluctuate" plays stream of zeroes with the smallest non-zero samples once in a second. Used by default.
 - "Sine" plays 1Hz sine wave at 1% volume. The frequency and amplitude can be changed. Useful for analog outputs.
 - "White", "Brown", or "Pink" play named noise, with the same parameters as the sine (except frequency).
-- "Atmos" plays an inaudible 20Hz sine at 0.01% volume as a single overhead Spatial Audio object. When Dolby Atmos
-  for home theater is enabled, it keeps Windows sending object audio, so receivers don't switch between PCM and Atmos.
-  Falls back to "Fluctuate" when Spatial Audio is not available on the output.
+- "Atmos" plays an inaudible 20Hz sine at 0.01% volume on a Spatial Audio height channel (front left if the output
+  has none). When Dolby Atmos for home theater is enabled, it keeps Windows sending Atmos, so receivers don't switch
+  between PCM and Atmos. It doesn't block games: on outputs that render the channel natively (all common spatial
+  formats), it doesn't use their dynamic objects. It plays nothing until Spatial Audio is available on the output.
+  Outputs without Spatial Audio (like analog outputs with "All") are not kept on in this mode.
+  Requires Windows 10 Creators Update (1703) or later.
 
 Sine and noise stream parameters:
-- F is frequency. Default: 1Hz for Sine, 50Hz for Fluctuate, and 20Hz for Atmos. Applicable for: Fluctuate, Sine, Atmos.
-- A is amplitude. Default: 1% (0.01% for Atmos). If you want to use inaudible noise, set it to 0.1%. Applicable for: Sine, Noise, Atmos.
+- F is frequency. Default: 1Hz for Sine, 50Hz for Fluctuate, and 20Hz for Atmos (min 1Hz). Applicable for: Fluctuate, Sine, Atmos.
+- A is amplitude. Default: 1% (0.01% for Atmos, max 1%). If you want to use inaudible noise, set it to 0.1%. Applicable for: Sine, Noise, Atmos.
 - L is length of sound (in seconds). Default: infinite.
 - W is waiting time between sounds if L is set. Use to enable periodic sound.
 - T is transition or fading time. Default: 0.1 second. Applicable for: Sine, Noise.
@@ -51,11 +54,13 @@ Examples:
 - SoundKeeperSineF1000A15.exe generates 1000Hz sine wave with 15% amplitude. It is audible! Use it for testing.
 - "SoundKeeper.exe sine -f 1000 -a 15" is a command line version of the previous example.
 - "SoundKeeper.exe brown -a 0.1" (settings are command line arguments) generates brown noise with 0.1% amplitude.
+- SoundKeeperAtmos.exe keeps Dolby Atmos for home theater on the primary audio output, so it doesn't switch to PCM.
 
 What's new
 
 v1.3.7 [2026/06/XX]:
 - An option to run Sound Keeper on explicitly marked (with "!") output devices only.
+- "Atmos" stream type that keeps Windows sending Dolby Atmos, so receivers don't switch between PCM and Atmos.
 
 v1.3.6 [2026/06/08]:
 - Handle Windows 8+ suspend/resume events that should help to avoid battery drain during modern standby.

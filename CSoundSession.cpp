@@ -210,6 +210,14 @@ DWORD CSoundSession::RenderingThread()
 			}
 			break;
 
+		case RenderingMode::WaitSpatial:
+
+			// Spatial audio isn't enabled (yet). Check again later without playing anything.
+			TraceLog("Spatial audio is unavailable. Check again in 5s.");
+			delay = 5000;
+			m_curr_mode = RenderingMode::Rendering;
+			break;
+
 		case RenderingMode::WaitExclusive:
 
 			if (g_is_leaky_wasapi)
@@ -226,6 +234,7 @@ DWORD CSoundSession::RenderingThread()
 
 		case RenderingMode::Retry:
 
+			// Spatial stream failures don't count here (see RenderingSpatial), so the cap still guards exclusive mode probing.
 			if (g_is_leaky_wasapi && m_play_attempts > 1000)
 			{
 				DebugLog("Attempts limit. Stop.");
@@ -234,9 +243,16 @@ DWORD CSoundSession::RenderingThread()
 			}
 
 			// m_play_attempts is 0 when it was interrupted while playing (when rendering was initialized without errors).
-			delay = (m_play_attempts == 0 ? 100UL : 1000UL);
+			if (m_play_attempts == 0 && m_spatial_attempts == 0)
+			{
+				delay = 100UL;
+			}
+			else
+			{
+				delay = (m_stream_type == KeepStreamType::Atmos) ? 3000UL : 1000UL;
+			}
 
-			DebugLog("Retry in %dms. Attempt: #%d.", delay, m_play_attempts);
+			DebugLog("Retry in %dms. Attempt: #%d.", delay, (m_stream_type == KeepStreamType::Atmos) ? m_spatial_attempts : m_play_attempts);
 			m_curr_mode = g_is_leaky_wasapi ? RenderingMode::TryOpenDevice : RenderingMode::Rendering;
 			break;
 
@@ -309,16 +325,8 @@ CSoundSession::RenderingMode CSoundSession::Rendering()
 
 	if (m_stream_type == KeepStreamType::Atmos)
 	{
-		bool is_unavailable = false;
-		exit_mode = this->RenderingSpatial(is_unavailable);
-		if (!is_unavailable)
-		{
-			return exit_mode;
-		}
-
-		// Spatial audio (Dolby Atmos for home theater) is not enabled on this device.
-		// Fall back to the regular PCM stream, so the device is still kept awake.
-		DebugLogWarning("Spatial audio is unavailable. Falling back to a PCM stream.");
+		// No PCM fallback: a PCM stream is exactly what makes receivers switch formats.
+		return this->RenderingSpatial();
 	}
 
 	m_play_attempts++;
@@ -654,11 +662,9 @@ HRESULT CSoundSession::Render()
 		render_flags = AUDCLNT_BUFFERFLAGS_SILENT;
 		m_curr_frame = (m_curr_frame + need_frames) % period_frames;
 	}
-	else if ((m_stream_type == KeepStreamType::Fluctuate && m_frequency) || m_stream_type == KeepStreamType::Atmos)
+	else if (m_stream_type == KeepStreamType::Fluctuate && m_frequency)
 	{
-		// Atmos falls back to the default Fluctuate behavior when spatial audio is unavailable.
-		double frequency = (m_stream_type == KeepStreamType::Atmos) ? 50.0 : m_frequency;
-		uint64_t once_in_frames = std::max(uint64_t(double(m_sample_rate) / frequency), 2ULL);
+		uint64_t once_in_frames = std::max(uint64_t(double(m_sample_rate) / m_frequency), 2ULL);
 
 		for (size_t i = 0; i < need_frames; i++)
 		{
@@ -842,41 +848,47 @@ HRESULT CSoundSession::Render()
 
 //
 // Spatial (Dolby Atmos) rendering.
-// Keeps one near-silent dynamic object alive, so Windows keeps sending object audio and the receiver doesn't switch formats.
-CSoundSession::RenderingMode CSoundSession::RenderingSpatial(bool& is_unavailable)
+// Keeps a near-silent height channel playing, so Windows keeps sending Atmos and the receiver doesn't switch formats.
+CSoundSession::RenderingMode CSoundSession::RenderingSpatial()
 {
 	RenderingMode exit_mode = RenderingMode::Retry;
 	HRESULT hr;
 
-	is_unavailable = false;
+	// The attempts limit protects against the Windows 8-10 leak on failed IAudioClient::Initialize calls (exclusive
+	// mode probing in TryOpenDevice). The spatial path never calls Initialize, so its failures are tracked separately
+	// in m_spatial_attempts without a cap, and m_play_attempts keeps counting only TryOpenDevice probes in a row.
+	m_play_attempts = 0;
+
+	// Wait (without playing anything) until spatial audio becomes available. Log it once, not on every check.
+	const bool log_unavailable = !m_is_waiting_spatial;
+	m_is_waiting_spatial = false;
+	auto unavailable_mode = [&]()
+	{
+		m_is_waiting_spatial = true;
+		return RenderingMode::WaitSpatial;
+	};
+
+	// Exclusive mode is handled the same way as in the PCM rendering.
+	auto failure_mode = [](HRESULT hr)
+	{
+		return (hr == AUDCLNT_E_DEVICE_IN_USE || hr == HRESULT_FROM_WIN32(ERROR_BUSY)) ? RenderingMode::WaitExclusive : RenderingMode::Retry;
+	};
 
 	ISpatialAudioClient* spatial_client = nullptr;
 	hr = m_endpoint->Activate(__uuidof(ISpatialAudioClient), CLSCTX_INPROC_SERVER, NULL, reinterpret_cast<void**>(&spatial_client));
 	if (FAILED(hr))
 	{
-		DebugLogWarning("Unable to activate spatial audio client: 0x%08X.", hr);
-		is_unavailable = true;
-		return exit_mode;
+		if (log_unavailable) { DebugLogWarning("Unable to activate spatial audio client: 0x%08X.", hr); }
+		return unavailable_mode();
 	}
 	defer [&] { spatial_client->Release(); };
-
-	// It's 0 when no spatial format (like Dolby Atmos for home theater) is selected for the device.
-	UINT32 max_dynamic_objects = 0;
-	hr = spatial_client->GetMaxDynamicObjectCount(&max_dynamic_objects);
-	if (FAILED(hr) || max_dynamic_objects == 0)
-	{
-		DebugLogWarning("No dynamic spatial audio objects are available: 0x%08X.", hr);
-		is_unavailable = true;
-		return exit_mode;
-	}
 
 	IAudioFormatEnumerator* format_enum = nullptr;
 	hr = spatial_client->GetSupportedAudioObjectFormatEnumerator(&format_enum);
 	if (FAILED(hr))
 	{
-		DebugLogError("Unable to get spatial audio object formats: 0x%08X.", hr);
-		is_unavailable = true;
-		return exit_mode;
+		if (log_unavailable) { DebugLogError("Unable to get spatial audio object formats: 0x%08X.", hr); }
+		return unavailable_mode();
 	}
 	defer [&] { format_enum->Release(); };
 
@@ -885,22 +897,46 @@ CSoundSession::RenderingMode CSoundSession::RenderingSpatial(bool& is_unavailabl
 	hr = format_enum->GetFormat(0, &object_format);
 	if (FAILED(hr) || !object_format || ParseSampleType(object_format) != SampleType::Float32 || object_format->nChannels != 1)
 	{
-		DebugLogError("Unsupported spatial audio object format: 0x%08X.", hr);
-		is_unavailable = true;
-		return exit_mode;
+		if (log_unavailable) { DebugLogError("Unsupported spatial audio object format: 0x%08X.", hr); }
+		return unavailable_mode();
 	}
 
 	m_sample_rate = object_format->nSamplesPerSec;
-	m_channels_count = 1;
-	m_frame_size = object_format->nBlockAlign;
 
 	AutoResetEvent buffer_event = false;
 
+	// Use a static bed channel, not a dynamic object. Every stream has its own bed channels and they are mixed together,
+	// so it doesn't block other apps. A channel the endpoint renders natively also doesn't take from the dynamic object
+	// budget that games use. Any spatial stream makes Windows send Atmos, but prefer a height channel, and fall back to
+	// front left, which every spatial format has in its bed.
+	static const AudioObjectType candidates[] = {
+		AudioObjectType_TopFrontLeft, AudioObjectType_TopFrontRight,
+		AudioObjectType_TopBackLeft, AudioObjectType_TopBackRight,
+		AudioObjectType_FrontLeft,
+	};
+	AudioObjectType native_mask = AudioObjectType_None;
+	spatial_client->GetNativeStaticObjectTypeMask(&native_mask);
+	bool is_native = false;
+	m_spatial_channel = AudioObjectType_FrontLeft;
+	for (AudioObjectType type : candidates)
+	{
+		if (native_mask & type)
+		{
+			m_spatial_channel = type;
+			is_native = true;
+			break;
+		}
+	}
+	if (!is_native && log_unavailable)
+	{
+		DebugLogWarning("No native height or front left channel (mask 0x%05X). Front left will use a dynamic object.", native_mask);
+	}
+
 	SpatialAudioObjectRenderStreamActivationParams params = {};
 	params.ObjectFormat = object_format;
-	params.StaticObjectTypeMask = AudioObjectType_None;
+	params.StaticObjectTypeMask = m_spatial_channel;
 	params.MinDynamicObjectCount = 0;
-	params.MaxDynamicObjectCount = 1;
+	params.MaxDynamicObjectCount = is_native ? 0 : 1; // A non-native static channel is rendered as a dynamic object.
 	params.Category = AudioCategory_Other;
 	params.EventHandle = buffer_event;
 	params.NotifyObject = nullptr;
@@ -912,14 +948,36 @@ CSoundSession::RenderingMode CSoundSession::RenderingSpatial(bool& is_unavailabl
 	activation_params.blob.cbSize = sizeof(params);
 	activation_params.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
 
-	m_play_attempts++;
+	hr = spatial_client->IsSpatialAudioStreamAvailable(__uuidof(ISpatialAudioObjectRenderStream), nullptr);
+	if (hr != S_OK)
+	{
+		if (log_unavailable) { DebugLogWarning("Spatial audio is not available on the device: 0x%08X. Waiting for it.", hr); }
+		return unavailable_mode();
+	}
+
+	// With spatial sound off, Windows still accepts spatial streams and just mixes them down to PCM, which is what
+	// makes receivers switch formats. The reliable sign of a spatial format (like Dolby Atmos for home theater) being
+	// selected is a non-zero dynamic object count, even though only a static channel is used here.
+	UINT32 max_dynamic_objects = 0;
+	if (FAILED(spatial_client->GetMaxDynamicObjectCount(&max_dynamic_objects)) || max_dynamic_objects == 0)
+	{
+		if (log_unavailable) { DebugLogWarning("Spatial sound is off on the device (0 dynamic objects). Waiting for it."); }
+		return unavailable_mode();
+	}
+
+	if (log_unavailable || !m_spatial_attempts)
+	{
+		DebugLog("Spatial channel: 0x%05X (%s; native mask 0x%05X).", m_spatial_channel, is_native ? "native" : "dynamic", native_mask);
+	}
+
+	m_spatial_attempts++;
 
 	ISpatialAudioObjectRenderStream* stream = nullptr;
 	hr = spatial_client->ActivateSpatialAudioStream(&activation_params, IID_PPV_ARGS(&stream));
 	if (FAILED(hr))
 	{
 		DebugLogError("Unable to activate spatial audio stream: 0x%08X.", hr);
-		return exit_mode;
+		return failure_mode(hr);
 	}
 	defer [&] { stream->Release(); };
 
@@ -930,12 +988,13 @@ CSoundSession::RenderingMode CSoundSession::RenderingSpatial(bool& is_unavailabl
 	if (FAILED(hr))
 	{
 		DebugLogError("Unable to start spatial audio stream: 0x%08X.", hr);
-		return exit_mode;
+		return failure_mode(hr);
 	}
 
 	DebugLog("Enter spatial rendering loop. Sample rate: %u.", m_sample_rate);
 
-	m_play_attempts = 0;
+	m_spatial_attempts = 0;
+	m_object_failures = 0;
 	DWORD stalled_count = 0;
 
 	for (bool working = true; working; ) switch (WaitForAny({ m_interrupt, buffer_event }, 2000))
@@ -953,9 +1012,12 @@ CSoundSession::RenderingMode CSoundSession::RenderingSpatial(bool& is_unavailabl
 		if (FAILED(hr))
 		{
 			// For example, SPTLAUDCLNT_E_RESOURCES_INVALIDATED when the output format is changed.
-			DebugLogWarning("Spatial rendering failed: 0x%08X. Retry.", hr);
-			exit_mode = RenderingMode::Retry;
+			DebugLogWarning("Spatial rendering failed: 0x%08X.", hr);
+			exit_mode = failure_mode(hr);
 			working = false;
+
+			// A persistent object failure is retried slowly, a stream invalidation (format change) quickly.
+			if (m_object_failures) { m_spatial_attempts = 1; }
 		}
 		break;
 
@@ -995,13 +1057,26 @@ HRESULT CSoundSession::RenderSpatial(ISpatialAudioObjectRenderStream* stream, IS
 		return hr;
 	}
 
-	// Get the object if it's not taken yet. Other apps (games) may use up all objects, then try later.
-	if (!object && available_objects > 0)
+	// Activate the channel object (again, if it was revoked).
+	if (!object)
 	{
-		if (HRESULT ohr = stream->ActivateSpatialAudioObject(AudioObjectType_Dynamic, &object); FAILED(ohr))
+		if (HRESULT ohr = stream->ActivateSpatialAudioObject(m_spatial_channel, &object); FAILED(ohr))
 		{
-			TraceLog("Unable to activate spatial audio object: 0x%08X.", ohr);
 			object = nullptr;
+
+			// Don't keep the stream open without the object for long: it wouldn't keep Atmos on. Reopen it instead.
+			// Buffers come every ~10ms, so 100 failures in a row is about 1 second.
+			if (++m_object_failures >= 100)
+			{
+				stream->EndUpdatingAudioObjects();
+				DebugLogWarning("Unable to activate spatial audio object: 0x%08X.", ohr);
+				return ohr;
+			}
+			TraceLog("Unable to activate spatial audio object: 0x%08X.", ohr);
+		}
+		else
+		{
+			m_object_failures = 0;
 		}
 	}
 
@@ -1024,8 +1099,6 @@ HRESULT CSoundSession::RenderSpatial(ISpatialAudioObjectRenderStream* stream, IS
 				if (m_curr_theta > M_PI*2) { m_curr_theta -= M_PI*2; }
 			}
 
-			// Right-handed coordinates in meters: X is right, Y is up, -Z is forward. Place it above the listener.
-			object->SetPosition(0.0f, 1.0f, 0.0f);
 			object->SetVolume(1.0f);
 		}
 		else
