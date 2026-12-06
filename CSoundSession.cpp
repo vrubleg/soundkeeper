@@ -307,6 +307,20 @@ CSoundSession::RenderingMode CSoundSession::Rendering()
 	RenderingMode exit_mode;
 	HRESULT hr;
 
+	if (m_stream_type == KeepStreamType::Atmos)
+	{
+		bool is_unavailable = false;
+		exit_mode = this->RenderingSpatial(is_unavailable);
+		if (!is_unavailable)
+		{
+			return exit_mode;
+		}
+
+		// Spatial audio (Dolby Atmos for home theater) is not enabled on this device.
+		// Fall back to the regular PCM stream, so the device is still kept awake.
+		DebugLogWarning("Spatial audio is unavailable. Falling back to a PCM stream.");
+	}
+
 	m_play_attempts++;
 
 	// -------------------------------------------------------------------------
@@ -640,9 +654,11 @@ HRESULT CSoundSession::Render()
 		render_flags = AUDCLNT_BUFFERFLAGS_SILENT;
 		m_curr_frame = (m_curr_frame + need_frames) % period_frames;
 	}
-	else if (m_stream_type == KeepStreamType::Fluctuate && m_frequency)
+	else if ((m_stream_type == KeepStreamType::Fluctuate && m_frequency) || m_stream_type == KeepStreamType::Atmos)
 	{
-		uint64_t once_in_frames = std::max(uint64_t(double(m_sample_rate) / m_frequency), 2ULL);
+		// Atmos falls back to the default Fluctuate behavior when spatial audio is unavailable.
+		double frequency = (m_stream_type == KeepStreamType::Atmos) ? 50.0 : m_frequency;
+		uint64_t once_in_frames = std::max(uint64_t(double(m_sample_rate) / frequency), 2ULL);
 
 		for (size_t i = 0; i < need_frames; i++)
 		{
@@ -822,6 +838,205 @@ HRESULT CSoundSession::Render()
 	}
 
 	return S_OK;
+}
+
+//
+// Spatial (Dolby Atmos) rendering.
+// Keeps one near-silent dynamic object alive, so Windows keeps sending object audio and the receiver doesn't switch formats.
+CSoundSession::RenderingMode CSoundSession::RenderingSpatial(bool& is_unavailable)
+{
+	RenderingMode exit_mode = RenderingMode::Retry;
+	HRESULT hr;
+
+	is_unavailable = false;
+
+	ISpatialAudioClient* spatial_client = nullptr;
+	hr = m_endpoint->Activate(__uuidof(ISpatialAudioClient), CLSCTX_INPROC_SERVER, NULL, reinterpret_cast<void**>(&spatial_client));
+	if (FAILED(hr))
+	{
+		DebugLogWarning("Unable to activate spatial audio client: 0x%08X.", hr);
+		is_unavailable = true;
+		return exit_mode;
+	}
+	defer [&] { spatial_client->Release(); };
+
+	// It's 0 when no spatial format (like Dolby Atmos for home theater) is selected for the device.
+	UINT32 max_dynamic_objects = 0;
+	hr = spatial_client->GetMaxDynamicObjectCount(&max_dynamic_objects);
+	if (FAILED(hr) || max_dynamic_objects == 0)
+	{
+		DebugLogWarning("No dynamic spatial audio objects are available: 0x%08X.", hr);
+		is_unavailable = true;
+		return exit_mode;
+	}
+
+	IAudioFormatEnumerator* format_enum = nullptr;
+	hr = spatial_client->GetSupportedAudioObjectFormatEnumerator(&format_enum);
+	if (FAILED(hr))
+	{
+		DebugLogError("Unable to get spatial audio object formats: 0x%08X.", hr);
+		is_unavailable = true;
+		return exit_mode;
+	}
+	defer [&] { format_enum->Release(); };
+
+	// The format is owned by the enumerator.
+	WAVEFORMATEX* object_format = nullptr;
+	hr = format_enum->GetFormat(0, &object_format);
+	if (FAILED(hr) || !object_format || ParseSampleType(object_format) != SampleType::Float32 || object_format->nChannels != 1)
+	{
+		DebugLogError("Unsupported spatial audio object format: 0x%08X.", hr);
+		is_unavailable = true;
+		return exit_mode;
+	}
+
+	m_sample_rate = object_format->nSamplesPerSec;
+	m_channels_count = 1;
+	m_frame_size = object_format->nBlockAlign;
+
+	AutoResetEvent buffer_event = false;
+
+	SpatialAudioObjectRenderStreamActivationParams params = {};
+	params.ObjectFormat = object_format;
+	params.StaticObjectTypeMask = AudioObjectType_None;
+	params.MinDynamicObjectCount = 0;
+	params.MaxDynamicObjectCount = 1;
+	params.Category = AudioCategory_Other;
+	params.EventHandle = buffer_event;
+	params.NotifyObject = nullptr;
+
+	// Don't call PropVariantClear() on it: the blob points to the local params.
+	PROPVARIANT activation_params;
+	PropVariantInit(&activation_params);
+	activation_params.vt = VT_BLOB;
+	activation_params.blob.cbSize = sizeof(params);
+	activation_params.blob.pBlobData = reinterpret_cast<BYTE*>(&params);
+
+	m_play_attempts++;
+
+	ISpatialAudioObjectRenderStream* stream = nullptr;
+	hr = spatial_client->ActivateSpatialAudioStream(&activation_params, IID_PPV_ARGS(&stream));
+	if (FAILED(hr))
+	{
+		DebugLogError("Unable to activate spatial audio stream: 0x%08X.", hr);
+		return exit_mode;
+	}
+	defer [&] { stream->Release(); };
+
+	ISpatialAudioObject* object = nullptr;
+	defer [&] { SafeRelease(object); };
+
+	hr = stream->Start();
+	if (FAILED(hr))
+	{
+		DebugLogError("Unable to start spatial audio stream: 0x%08X.", hr);
+		return exit_mode;
+	}
+
+	DebugLog("Enter spatial rendering loop. Sample rate: %u.", m_sample_rate);
+
+	m_play_attempts = 0;
+	DWORD stalled_count = 0;
+
+	for (bool working = true; working; ) switch (WaitForAny({ m_interrupt, buffer_event }, 2000))
+	{
+	case WAIT_OBJECT_0 + 0: // m_interrupt.
+
+		exit_mode = m_next_mode;
+		working = false;
+		break;
+
+	case WAIT_OBJECT_0 + 1: // Buffer is ready.
+
+		stalled_count = 0;
+		hr = this->RenderSpatial(stream, object);
+		if (FAILED(hr))
+		{
+			// For example, SPTLAUDCLNT_E_RESOURCES_INVALIDATED when the output format is changed.
+			DebugLogWarning("Spatial rendering failed: 0x%08X. Retry.", hr);
+			exit_mode = RenderingMode::Retry;
+			working = false;
+		}
+		break;
+
+	case WAIT_TIMEOUT:
+
+		// No buffer requests for a while. The stream is probably dead, so reopen it.
+		if (++stalled_count >= 5)
+		{
+			DebugLogWarning("Spatial stream stalled. Retry.");
+			exit_mode = RenderingMode::Retry;
+			working = false;
+		}
+		break;
+
+	default:
+
+		exit_mode = RenderingMode::Invalid;
+		working = false;
+		break;
+	}
+
+	DebugLog("Leave spatial rendering loop.");
+
+	SafeRelease(object);
+	stream->Stop();
+	return exit_mode;
+}
+
+HRESULT CSoundSession::RenderSpatial(ISpatialAudioObjectRenderStream* stream, ISpatialAudioObject*& object)
+{
+	UINT32 available_objects = 0;
+	UINT32 frame_count = 0;
+
+	HRESULT hr = stream->BeginUpdatingAudioObjects(&available_objects, &frame_count);
+	if (FAILED(hr))
+	{
+		return hr;
+	}
+
+	// Get the object if it's not taken yet. Other apps (games) may use up all objects, then try later.
+	if (!object && available_objects > 0)
+	{
+		if (HRESULT ohr = stream->ActivateSpatialAudioObject(AudioObjectType_Dynamic, &object); FAILED(ohr))
+		{
+			TraceLog("Unable to activate spatial audio object: 0x%08X.", ohr);
+			object = nullptr;
+		}
+	}
+
+	if (object)
+	{
+		BYTE* buffer = nullptr;
+		UINT32 buffer_length = 0;
+
+		if (HRESULT ohr = object->GetBuffer(&buffer, &buffer_length); SUCCEEDED(ohr))
+		{
+			float* samples = reinterpret_cast<float*>(buffer);
+			UINT32 sample_count = buffer_length / sizeof(float);
+
+			double theta_increment = (std::min(m_frequency, m_sample_rate / 2.0) * (M_PI*2)) / double(m_sample_rate);
+
+			for (UINT32 i = 0; i < sample_count; i++)
+			{
+				samples[i] = float(sin(m_curr_theta) * m_amplitude);
+				m_curr_theta += theta_increment;
+				if (m_curr_theta > M_PI*2) { m_curr_theta -= M_PI*2; }
+			}
+
+			// Right-handed coordinates in meters: X is right, Y is up, -Z is forward. Place it above the listener.
+			object->SetPosition(0.0f, 1.0f, 0.0f);
+			object->SetVolume(1.0f);
+		}
+		else
+		{
+			// The object was revoked, release it and try to get a new one next time.
+			TraceLog("Unable to get spatial audio object buffer: 0x%08X.", ohr);
+			SafeRelease(object);
+		}
+	}
+
+	return stream->EndUpdatingAudioObjects();
 }
 
 CSoundSession::RenderingMode CSoundSession::WaitExclusive()

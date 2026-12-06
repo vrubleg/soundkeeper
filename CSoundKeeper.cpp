@@ -890,6 +890,11 @@ void CSoundKeeper::SetStreamTypeDefaults(KeepStreamType stream_type)
 		case KeepStreamType::Fluctuate:
 			m_cfg_frequency = 50.0;
 			break;
+		case KeepStreamType::Atmos:
+			// Inaudible 20Hz sine at -80 dBFS on a single overhead dynamic object.
+			m_cfg_frequency = 20.0;
+			m_cfg_amplitude = 0.0001;
+			break;
 		case KeepStreamType::Sine:
 			m_cfg_frequency = 1.0;
 			[[fallthrough]];
@@ -993,6 +998,10 @@ void CSoundKeeper::ParseModeString(const char* args)
 	else if (strstr(buf, "zero") || strstr(buf, "null"))
 	{
 		this->SetStreamType(KeepStreamType::Zero);
+	}
+	else if (const char* p = strstr(buf, "atmos"))
+	{
+		this->ParseStreamArgs(KeepStreamType::Atmos, p+5);
 	}
 	else if (const char* p = strstr(buf, "fluctuate"))
 	{
@@ -1108,6 +1117,7 @@ HRESULT CSoundKeeper::Main()
 		case KeepStreamType::WhiteNoise:DebugLog("Stream Type: White Noise (Amplitude: %.3f%%; Fading: %.3fs).", this->GetAmplitude() * 100.0, this->GetFading()); break;
 		case KeepStreamType::BrownNoise:DebugLog("Stream Type: Brown Noise (Amplitude: %.3f%%; Fading: %.3fs).", this->GetAmplitude() * 100.0, this->GetFading()); break;
 		case KeepStreamType::PinkNoise: DebugLog("Stream Type: Pink Noise (Amplitude: %.3f%%; Fading: %.3fs).", this->GetAmplitude() * 100.0, this->GetFading()); break;
+		case KeepStreamType::Atmos:     DebugLog("Stream Type: Atmos (Frequency: %.3fHz; Amplitude: %.4f%%).", this->GetFrequency(), this->GetAmplitude() * 100.0); break;
 		default:                        DebugLogError("Unknown Stream Type."); break;
 	}
 

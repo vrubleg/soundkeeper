@@ -3,7 +3,7 @@
 #include "Common.hpp"
 
 enum class KeepDeviceType { None, Primary, Marked, Digital, Analog, All };
-enum class KeepStreamType { None, Zero, Fluctuate, Sine, WhiteNoise, BrownNoise, PinkNoise };
+enum class KeepStreamType { None, Zero, Fluctuate, Sine, WhiteNoise, BrownNoise, PinkNoise, Atmos };
 
 class CSoundKeeper;
 

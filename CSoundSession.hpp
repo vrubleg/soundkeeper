@@ -6,6 +6,7 @@
 #include <audioclient.h>
 #include <audiopolicy.h>
 #include <functiondiscoverykeys.h>
+#include <spatialaudioclient.h>
 
 class CSoundSession;
 
@@ -183,6 +184,8 @@ protected:
 	RenderingMode TryOpenDevice();
 	RenderingMode Rendering();
 	HRESULT Render();
+	RenderingMode RenderingSpatial(bool& is_unavailable);
+	HRESULT RenderSpatial(ISpatialAudioObjectRenderStream* stream, ISpatialAudioObject*& object);
 	RenderingMode WaitExclusive();
 
 public:

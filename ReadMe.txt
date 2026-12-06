@@ -28,10 +28,13 @@ Supported stream type settings:
 - "Fluctuate" plays stream of zeroes with the smallest non-zero samples once in a second. Used by default.
 - "Sine" plays 1Hz sine wave at 1% volume. The frequency and amplitude can be changed. Useful for analog outputs.
 - "White", "Brown", or "Pink" play named noise, with the same parameters as the sine (except frequency).
+- "Atmos" plays an inaudible 20Hz sine at 0.01% volume as a single overhead Spatial Audio object. When Dolby Atmos
+  for home theater is enabled, it keeps Windows sending object audio, so receivers don't switch between PCM and Atmos.
+  Falls back to "Fluctuate" when Spatial Audio is not available on the output.
 
 Sine and noise stream parameters:
-- F is frequency. Default: 1Hz for Sine and 50Hz for Fluctuate. Applicable for: Fluctuate, Sine.
-- A is amplitude. Default: 1%. If you want to use inaudible noise, set it to 0.1%. Applicable for: Sine, Noise.
+- F is frequency. Default: 1Hz for Sine, 50Hz for Fluctuate, and 20Hz for Atmos. Applicable for: Fluctuate, Sine, Atmos.
+- A is amplitude. Default: 1% (0.01% for Atmos). If you want to use inaudible noise, set it to 0.1%. Applicable for: Sine, Noise, Atmos.
 - L is length of sound (in seconds). Default: infinite.
 - W is waiting time between sounds if L is set. Use to enable periodic sound.
 - T is transition or fading time. Default: 0.1 second. Applicable for: Sine, Noise.
