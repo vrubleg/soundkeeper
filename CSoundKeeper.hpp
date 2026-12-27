@@ -43,6 +43,7 @@ protected:
 	atomic_bool             m_is_suspended = false;
 	atomic_bool             m_is_display_off = false;
 	atomic_bool             m_is_user_locked = false;
+	atomic_bool             m_is_user_idle = false;
 	CSoundSession**         m_sessions = nullptr;
 	UINT                    m_sessions_count = 0;
 	AutoResetEvent          m_do_shutdown = false;
@@ -51,6 +52,7 @@ protected:
 
 	bool                    m_cfg_allow_remote = false;
 	bool                    m_cfg_sleep_with_idle_timer = true;
+	DWORD                   m_cfg_user_idle_ms = 0;
 	bool                    m_cfg_sleep_with_system = true;
 	bool                    m_cfg_sleep_with_display = false;
 	bool                    m_cfg_sleep_with_user_lock = false;
@@ -62,6 +64,7 @@ protected:
 	double                  m_cfg_wait_seconds = 0.0;
 	double                  m_cfg_fade_seconds = 0.0;
 
+	DWORD UpdateUserIdleState();
 	HRESULT Start();
 	HRESULT Stop();
 	HRESULT Restart();

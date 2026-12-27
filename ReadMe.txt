@@ -41,7 +41,12 @@ Known issue: streaming audio prevents automatic sleep mode on Windows 11. To cou
 - "SleepD" to make Sound Keeper sleeping when monitor is turned off.
 - "SleepLD" or "Sleepy" to make Sound Keeper sleeping in both cases.
 
+Use "Idle" to stop the keep-alive stream after 5 minutes without user input and resume it on the next input.
+Append a timeout in seconds (e.g. "Idle60" for one minute). "Idle0" or "NoSleep" disables the idle timeout.
+Audio playback does not reset the timer. You can combine "Idle" with "SleepL", "SleepD", or "Sleepy".
+
 Examples:
+- SoundKeeper64Idle300.exe stops keeping the output awake after 5 minutes without user input.
 - SoundKeeperZeroAll.exe generates zero amplitude stream on all enabled audio outputs.
 - SoundKeeperAll.exe generates default inaudible stream on all enabled audio outputs.
 - SoundKeeperSineF10A5.exe generates 10Hz sine wave with 5% amplitude on primary audio output. It is inaudible.
