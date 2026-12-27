@@ -668,9 +668,27 @@ CSoundSession* CSoundKeeper::FindSession(LPCWSTR device_id)
 	return nullptr;
 }
 
+DWORD CSoundKeeper::UpdateUserIdleState()
+{
+	LASTINPUTINFO input = { sizeof(input) };
+	if (!GetLastInputInfo(&input)) { return 1000; }
+
+	// Both tick counts are 32-bit. Subtract before comparing to handle wraparound.
+	DWORD elapsed = GetTickCount() - input.dwTime;
+	bool idle = elapsed >= m_cfg_user_idle_ms;
+	if (idle != m_is_user_idle)
+	{
+		DebugLog("User is %s.", idle ? "idle" : "active");
+		m_is_user_idle = idle;
+	}
+
+	// Wait until the earliest possible idle time. Poll only while waiting for input.
+	return idle ? 250 : m_cfg_user_idle_ms - elapsed;
+}
+
 bool CSoundKeeper::HasReasonsToSleep()
 {
-	return m_is_suspended || m_is_display_off || m_is_user_locked;
+	return m_is_suspended || m_is_display_off || m_is_user_locked || m_is_user_idle;
 }
 
 // Fire main thread control events.
@@ -961,8 +979,17 @@ void CSoundKeeper::ParseModeString(const char* args)
 	if (strstr(buf, "kill"))    { this->SetDeviceType(KeepDeviceType::None); }
 	if (strstr(buf, "remote"))  { this->SetAllowRemote(true); }
 
+	if (const char* p = strstr(buf, "idle"))
+	{
+		p += 4;
+		while (*p == ' ' || *p == '\t' || *p == '=') { p++; }
+		DWORD seconds = (*p >= '0' && *p <= '9') ? strtoul(p, nullptr, 10) : 300;
+		m_cfg_user_idle_ms = std::min<DWORD>(seconds, MAXDWORD / 1000) * 1000;
+	}
+
 	if (strstr(buf, "nosleep"))
 	{
+		m_cfg_user_idle_ms = 0;
 		this->SetSleepWithIdleTimer(false);
 		this->SetSleepWithSystem(false);
 		this->SetSleepWithDisplay(false);
@@ -1120,6 +1147,7 @@ HRESULT CSoundKeeper::Main()
 		DebugLog("Periodicity: Disabled.");
 	}
 
+	DebugLog("User idle timeout: %lu seconds.", m_cfg_user_idle_ms / 1000);
 	DebugLog("Sleep With Idle Timer: %s, With System: %s, With Display: %s, With User Lock: %s.",
 		m_cfg_sleep_with_idle_timer ? "Yes" : "No",
 		m_cfg_sleep_with_system ? "Yes" : "No",
@@ -1249,6 +1277,7 @@ HRESULT CSoundKeeper::Main()
 	// Working loop.
 
 	DebugLog("Enter main loop. Starting...");
+	if (m_cfg_user_idle_ms) { this->UpdateUserIdleState(); }
 	if (!this->HasReasonsToSleep())
 	{
 		this->Start();
@@ -1261,12 +1290,28 @@ HRESULT CSoundKeeper::Main()
 	{
 		DWORD timeout = INFINITE;
 
+		if (m_cfg_user_idle_ms)
+		{
+			bool was_idle = m_is_user_idle;
+			timeout = this->UpdateUserIdleState();
+			if (this->HasReasonsToSleep())
+			{
+				need_stop = m_is_started;
+				need_start = false;
+			}
+			else if (was_idle)
+			{
+				need_start = true;
+			}
+		}
+
 		if (m_cfg_sleep_with_idle_timer)
 		{
 			uint32_t seconds_to_sleeping = GetSecondsToSleeping();
 
 			if (seconds_to_sleeping == 0)
 			{
+				if (m_cfg_user_idle_ms) { need_start = false; }
 				if (m_is_started && !need_stop)
 				{
 					DebugLog("Going to sleep...");
@@ -1282,7 +1327,7 @@ HRESULT CSoundKeeper::Main()
 				}
 			}
 
-			timeout = (seconds_to_sleeping <= 30) ? 500 : 5000;
+			timeout = std::min(timeout, (seconds_to_sleeping <= 30) ? 500UL : 5000UL);
 		}
 
 		if (need_stop || need_start)
