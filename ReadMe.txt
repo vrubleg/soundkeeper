@@ -46,7 +46,7 @@ Append a timeout in seconds (e.g. "Idle60" for one minute). "Idle0" or "NoSleep"
 Audio playback does not reset the timer. You can combine "Idle" with "SleepL", "SleepD", or "Sleepy".
 
 Examples:
-- SoundKeeper64Idle300.exe stops keeping the output awake after 5 minutes without user input.
+- SoundKeeperIdle60.exe stops the keep-alive stream after 1 minute without user input.
 - SoundKeeperZeroAll.exe generates zero amplitude stream on all enabled audio outputs.
 - SoundKeeperAll.exe generates default inaudible stream on all enabled audio outputs.
 - SoundKeeperSineF10A5.exe generates 10Hz sine wave with 5% amplitude on primary audio output. It is inaudible.

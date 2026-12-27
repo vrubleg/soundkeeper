@@ -673,7 +673,7 @@ DWORD CSoundKeeper::UpdateUserIdleState()
 	LASTINPUTINFO input = { sizeof(input) };
 	if (!GetLastInputInfo(&input)) { return 1000; }
 
-	// Both tick counts are 32-bit. Subtract before comparing to handle wraparound
+	// Both tick counts are 32-bit. Subtract before comparing to handle wraparound.
 	DWORD elapsed = GetTickCount() - input.dwTime;
 	bool idle = elapsed >= m_cfg_user_idle_ms;
 	if (idle != m_is_user_idle)
@@ -682,7 +682,7 @@ DWORD CSoundKeeper::UpdateUserIdleState()
 		m_is_user_idle = idle;
 	}
 
-	// Wait until the earliest possible idle time. Poll only while waiting for input
+	// Wait until the earliest possible idle time. Poll only while waiting for input.
 	return idle ? 250 : m_cfg_user_idle_ms - elapsed;
 }
 
