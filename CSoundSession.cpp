@@ -240,6 +240,12 @@ DWORD CSoundSession::RenderingThread()
 			m_curr_mode = g_is_leaky_wasapi ? RenderingMode::TryOpenDevice : RenderingMode::Rendering;
 			break;
 
+		case RenderingMode::WaitSound:
+
+			if (this->IsSoundPlaying()) { m_curr_mode = RenderingMode::Rendering; }
+			else { delay = g_sound_check_interval; }
+			break;
+
 		// case RenderingMode::Stop:
 		// case RenderingMode::Invalid:
 		default:
@@ -481,6 +487,10 @@ CSoundSession::RenderingMode CSoundSession::Rendering()
 	m_play_attempts = 0;
 
 	DWORD timeout = m_stream_type == KeepStreamType::None ? INFINITE : (m_buffer_size_in_ms / 2 + m_buffer_size_in_ms / 4);
+	uint32_t silence_seconds = m_soundkeeper->GetSleepWithSilence();
+	if (silence_seconds) { timeout = std::min(timeout, g_sound_check_interval); }
+	uint64_t last_sound_time = GetTickCount64();
+
 	for (bool working = true; working; ) switch (WaitForOne(m_interrupt, timeout))
 	{
 	case WAIT_TIMEOUT: // Timeout.
@@ -489,6 +499,17 @@ CSoundSession::RenderingMode CSoundSession::Rendering()
 		hr = this->Render();
 		if (FAILED(hr))
 		{
+			working = false;
+		}
+		else if (!silence_seconds || this->IsSoundPlaying())
+		{
+			last_sound_time = GetTickCount64();
+		}
+		else if (GetTickCount64() - last_sound_time >= silence_seconds * 1000ULL)
+		{
+			DebugLog("No sound from other apps for %u seconds. Sleep.", silence_seconds);
+			this->ResetCurrent();
+			exit_mode = RenderingMode::WaitSound;
 			working = false;
 		}
 		break;
@@ -936,6 +957,44 @@ CSoundSession::RenderingMode CSoundSession::WaitExclusive()
 	}
 
 	return exit_mode;
+}
+
+//
+// Check if any other process plays a sound on this device. Errors are treated as a sound to keep rendering.
+bool CSoundSession::IsSoundPlaying()
+{
+	IAudioSessionManager2* as_manager = nullptr;
+	IAudioSessionEnumerator* session_list = nullptr;
+	defer [&] { SafeRelease(session_list); SafeRelease(as_manager); };
+
+	int session_count = 0;
+	HRESULT hr = m_endpoint->Activate(__uuidof(IAudioSessionManager2), CLSCTX_INPROC_SERVER, NULL, reinterpret_cast<void**>(&as_manager));
+	if (SUCCEEDED(hr)) { hr = as_manager->GetSessionEnumerator(&session_list); }
+	if (SUCCEEDED(hr)) { hr = session_list->GetCount(&session_count); }
+
+	for (int index = 0; SUCCEEDED(hr) && index < session_count; index++)
+	{
+		IAudioSessionControl* session_control = nullptr;
+		IAudioSessionControl2* session_control2 = nullptr;
+		IAudioMeterInformation* session_meter = nullptr;
+		defer [&] { SafeRelease(session_meter); SafeRelease(session_control2); SafeRelease(session_control); };
+
+		AudioSessionState state = AudioSessionStateInactive;
+		DWORD process_id = 0;
+		float peak = 0;
+
+		hr = session_list->GetSession(index, &session_control);
+		if (SUCCEEDED(hr)) { hr = session_control->GetState(&state); }
+		if (SUCCEEDED(hr)) { hr = session_control->QueryInterface(IID_PPV_ARGS(&session_control2)); }
+		if (SUCCEEDED(hr)) { hr = session_control2->GetProcessId(&process_id); }
+		if (SUCCEEDED(hr)) { hr = session_control->QueryInterface(IID_PPV_ARGS(&session_meter)); }
+		if (SUCCEEDED(hr)) { hr = session_meter->GetPeakValue(&peak); }
+
+		if (state == AudioSessionStateActive && process_id != GetCurrentProcessId() && peak > 0) { return true; }
+	}
+
+	if (FAILED(hr)) { DebugLogError("Unable to check if something is played: 0x%08X.", hr); }
+	return FAILED(hr);
 }
 
 //

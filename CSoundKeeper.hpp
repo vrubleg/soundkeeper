@@ -54,6 +54,7 @@ protected:
 	bool                    m_cfg_sleep_with_system = true;
 	bool                    m_cfg_sleep_with_display = false;
 	bool                    m_cfg_sleep_with_user_lock = false;
+	uint32_t                m_cfg_silence_seconds = 0;
 	KeepDeviceType          m_cfg_device_type = KeepDeviceType::Primary;
 	KeepStreamType          m_cfg_stream_type = KeepStreamType::Zero;
 	double                  m_cfg_frequency = 0.0;
@@ -83,6 +84,7 @@ public:
 	void SetSleepWithSystem(bool value) { m_cfg_sleep_with_system = value; }
 	void SetSleepWithDisplay(bool value) { m_cfg_sleep_with_display = value; }
 	void SetSleepWithUserLock(bool value) { m_cfg_sleep_with_user_lock = value; }
+	void SetSleepWithSilence(uint32_t seconds) { m_cfg_silence_seconds = seconds; }
 	KeepDeviceType GetDeviceType() const { return m_cfg_device_type; }
 	KeepStreamType GetStreamType() const { return m_cfg_stream_type; }
 	bool GetAllowRemote() const { return m_cfg_allow_remote; }
@@ -90,6 +92,7 @@ public:
 	bool GetSleepWithSystem() const { return m_cfg_sleep_with_system; }
 	bool GetSleepWithDisplay() const { return m_cfg_sleep_with_display; }
 	bool GetSleepWithUserLock() const { return m_cfg_sleep_with_user_lock; }
+	uint32_t GetSleepWithSilence() const { return m_cfg_silence_seconds; }
 
 	// Configuration methods.
 	void SetFrequency(double frequency) { m_cfg_frequency = frequency; }

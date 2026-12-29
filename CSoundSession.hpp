@@ -5,6 +5,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <audiopolicy.h>
+#include <endpointvolume.h>
 #include <functiondiscoverykeys.h>
 
 class CSoundSession;
@@ -16,6 +17,7 @@ class CSoundSession : IAudioSessionEvents
 protected:
 
 	static bool g_is_leaky_wasapi;
+	static constexpr DWORD g_sound_check_interval = 250; // Windows notification sounds are 380ms or longer.
 
 public:
 
@@ -34,7 +36,7 @@ protected:
 	HANDLE                  m_render_thread = NULL;
 	ManualResetEvent        m_is_started = false;
 
-	enum class RenderingMode { Stop, Rendering, Retry, WaitExclusive, TryOpenDevice, Invalid };
+	enum class RenderingMode { Stop, Rendering, Retry, WaitExclusive, WaitSound, TryOpenDevice, Invalid };
 	RenderingMode           m_curr_mode = RenderingMode::Stop;
 	RenderingMode           m_next_mode = RenderingMode::Stop;
 	AutoResetEvent          m_interrupt = false;
@@ -184,6 +186,7 @@ protected:
 	RenderingMode Rendering();
 	HRESULT Render();
 	RenderingMode WaitExclusive();
+	bool IsSoundPlaying();
 
 public:
 
