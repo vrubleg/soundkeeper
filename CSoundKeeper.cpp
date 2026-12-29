@@ -967,6 +967,7 @@ void CSoundKeeper::ParseModeString(const char* args)
 		this->SetSleepWithSystem(false);
 		this->SetSleepWithDisplay(false);
 		this->SetSleepWithUserLock(false);
+		this->SetSleepWithSilence(0);
 	}
 	else if (strstr(buf, "sleepy"))
 	{
@@ -982,6 +983,7 @@ void CSoundKeeper::ParseModeString(const char* args)
 			if (*p == ' ' || *p == '\t' || *p == '-' || *p == '=') { p++; }
 			else if (*p == 'd') { this->SetSleepWithDisplay(true); p++; }
 			else if (*p == 'l') { this->SetSleepWithUserLock(true); p++; }
+			else if (*p == 's' && '0' <= p[1] && p[1] <= '9') { this->SetSleepWithSilence(strtoul(p + 1, (char**) &p, 10)); }
 			else { break; }
 		}
 	}
@@ -1120,11 +1122,12 @@ HRESULT CSoundKeeper::Main()
 		DebugLog("Periodicity: Disabled.");
 	}
 
-	DebugLog("Sleep With Idle Timer: %s, With System: %s, With Display: %s, With User Lock: %s.",
+	DebugLog("Sleep With Idle Timer: %s, With System: %s, With Display: %s, With User Lock: %s, With Silence: %us.",
 		m_cfg_sleep_with_idle_timer ? "Yes" : "No",
 		m_cfg_sleep_with_system ? "Yes" : "No",
 		m_cfg_sleep_with_display ? "Yes" : "No",
-		m_cfg_sleep_with_user_lock ? "Yes" : "No"
+		m_cfg_sleep_with_user_lock ? "Yes" : "No",
+		m_cfg_silence_seconds
 	);
 
 #endif

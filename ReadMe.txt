@@ -40,10 +40,12 @@ Known issue: streaming audio prevents automatic sleep mode on Windows 11. To cou
 - "SleepL" to make Sound Keeper sleeping when current user session is locked.
 - "SleepD" to make Sound Keeper sleeping when monitor is turned off.
 - "SleepLD" or "Sleepy" to make Sound Keeper sleeping in both cases.
+- "SleepS300" to make Sound Keeper sleeping when other apps are silent for 300 seconds. "SleepLDS300" enables all three.
 
 Examples:
 - SoundKeeperZeroAll.exe generates zero amplitude stream on all enabled audio outputs.
 - SoundKeeperAll.exe generates default inaudible stream on all enabled audio outputs.
+- SoundKeeperAllSleepS300.exe does the same, but sleeps on every output that is silent for 5 minutes.
 - SoundKeeperSineF10A5.exe generates 10Hz sine wave with 5% amplitude on primary audio output. It is inaudible.
 - SoundKeeperSineF1000A15.exe generates 1000Hz sine wave with 15% amplitude. It is audible! Use it for testing.
 - "SoundKeeper.exe sine -f 1000 -a 15" is a command line version of the previous example.
@@ -53,6 +55,7 @@ What's new
 
 v1.3.7 [2026/06/XX]:
 - An option to run Sound Keeper on explicitly marked (with "!") output devices only.
+- Optional sleep after the specified number of seconds without sound from other apps.
 
 v1.3.6 [2026/06/08]:
 - Handle Windows 8+ suspend/resume events that should help to avoid battery drain during modern standby.
